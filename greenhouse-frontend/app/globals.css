@@ -1,0 +1,137 @@
+@import "tailwindcss";
+
+html,
+body {
+  background-color: #ffffff;
+  color: #171717;
+}
+
+@keyframes toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(1rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.toast-enter {
+  animation: toast-enter 0.3s ease-out;
+}
+
+/* Add crop loader */
+@keyframes spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes loader-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes loader-fade-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.add-crop-loader-spin-reverse {
+  animation: spin-reverse 1.2s linear infinite;
+}
+
+.add-crop-loader-shimmer {
+  animation: loader-shimmer 1.8s ease-in-out infinite;
+}
+
+.add-crop-loader-fade-in {
+  animation: loader-fade-in 0.25s ease-out;
+}
+
+/* Home page animations */
+@keyframes home-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes home-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes home-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.home-animate-fade-up {
+  animation: home-fade-up 0.6s ease-out forwards;
+}
+
+.home-animate-fade-in {
+  animation: home-fade-in 0.6s ease-out forwards;
+}
+
+.home-animate-scale-in {
+  animation: home-scale-in 0.5s ease-out forwards;
+}
+
+.home-delay-0 { animation-delay: 0ms; }
+.home-delay-100 { animation-delay: 100ms; }
+.home-delay-200 { animation-delay: 200ms; }
+.home-delay-300 { animation-delay: 300ms; }
+.home-delay-400 { animation-delay: 400ms; }
+.home-delay-500 { animation-delay: 500ms; }
+.home-delay-600 { animation-delay: 600ms; }
+.home-delay-700 { animation-delay: 700ms; }
+.home-delay-800 { animation-delay: 800ms; }
+.home-initial-opacity-0 {
+  opacity: 0;
+}
+
+
+/* Add to globals.css */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: #e5e7eb;
+  border-radius: 10px;
+}
+.custom-scrollbar:hover::-webkit-scrollbar-thumb {
+  background-color: #d1d5db;
+}

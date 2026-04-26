@@ -1,0 +1,41 @@
+{
+  "hero": {
+    "title": "Smart GreenHouse Monitoring System",
+    "tagline": "Grow Smarter. Grow Better.",
+    "description": "Monitor temperature, humidity, soil moisture and CO₂ levels in real time using IoT technology.",
+    "image": "https://images.unsplash.com/photo-1416879595882-3373a0480b5b?w=800&q=80",
+    "imageAlt": "Greenhouse interior with rows of plants and irrigation"
+  },
+  "testimonials": [
+    {
+      "id": "1",
+      "name": "Sarah Chen",
+      "role": "Greenhouse Owner, Valley Farms",
+      "content": "SmartFarm cut our water usage by 40% and we finally have full visibility into temperature and humidity. The dashboard is a game-changer.",
+      "avatarUrl": "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=96&h=96&fit=crop",
+      "rating": 5,
+      "delay": 0
+    },
+    {
+      "id": "2",
+      "name": "Marcus Webb",
+      "role": "Agronomist",
+      "content": "Real-time climate tracking and automatic irrigation mean I can manage multiple greenhouses from one place. Exactly what modern farming needed.",
+      "avatarUrl": "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=96&h=96&fit=crop",
+      "rating": 5,
+      "delay": 0.1
+    },
+    {
+      "id": "3",
+      "name": "Elena Rodriguez",
+      "role": "Sustainable Agriculture Lead",
+      "content": "We monitor our greenhouse from anywhere and the system keeps our crops in the ideal range. Grow smarter, grow better—it delivers.",
+      "rating": 5,
+      "delay": 0.2
+    }
+  ],
+  "cta": {
+    "label": "Create Account",
+    "href": "/auth"
+  }
+}

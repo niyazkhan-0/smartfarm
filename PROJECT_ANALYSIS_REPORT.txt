@@ -1,0 +1,474 @@
+================================================================================
+                    SMART FARM (SMART GREENHOUSE) - PROJECT ANALYSIS
+                    Full Report for Documentation, Use Case Diagram,
+                    Activity Diagram, and Related Diagrams
+================================================================================
+Generated for report use. Project path: smartFarm (greenhouse-frontend + greenhouse-backend)
+================================================================================
+
+1. PROJECT OVERVIEW
+--------------------------------------------------------------------------------
+Project Name:    Smart Farm / Smart Greenhouse
+Description:     Web and IoT system for managing greenhouse devices: monitor
+                 sensor data (temperature, humidity, soil moisture), link crops
+                 with automation rules, control fan/window/pump manually or via
+                 automation, and contact the business.
+Main Goal:       Allow users to register, link ESP-based greenhouse devices,
+                 view live and historical readings, manage crop profiles and
+                 automation, and send contact messages.
+
+
+2. SYSTEM ARCHITECTURE (HIGH-LEVEL)
+--------------------------------------------------------------------------------
+Components:
+  - Frontend (Next.js):  Browser app for users (marketing, auth, dashboard).
+  - Backend (Node/Express): REST API, JWT auth, MySQL, MQTT publisher, Cloudinary.
+  - Database (MySQL):     users, devices, crop profiles, readings, messages.
+  - IoT (ESP/device):    Registers via API; sends heartbeat and sensor data;
+                         receives automation config and motor commands via MQTT.
+  - MQTT Broker (e.g. HiveMQ Cloud): Real-time channel between backend/frontend and ESP.
+  - Cloudinary:          Image upload for crop profile photos.
+
+Data flow (summary):
+  - ESP -> Backend: HTTP (register, heartbeat, write-readings); MQTT (sensor/state).
+  - Backend -> ESP: MQTT (automation config).
+  - Frontend -> Backend: REST (auth, devices, crops, readings, upload, contact).
+  - Frontend -> ESP: MQTT (motor commands); Frontend subscribes to sensor/state from ESP.
+
+
+3. TECHNOLOGY STACK
+--------------------------------------------------------------------------------
+Frontend:
+  - Next.js 16, React 19, TypeScript
+  - Redux Toolkit (auth state), React-Redux
+  - Tailwind CSS 4, Framer Motion, Lucide React, Recharts
+  - MQTT (browser, WSS) for live data and motor commands
+
+Backend:
+  - Node.js, Express 5
+  - MySQL2 (promise), JWT (jsonwebtoken), bcrypt
+  - MQTT client (publish automation config)
+  - Multer + Cloudinary (image upload)
+  - CORS, dotenv
+
+Database:
+  - MySQL (e.g. database name: smartfarm)
+
+IoT/ESP:
+  - HTTP client (register, heartbeat, write-readings)
+  - MQTT client (subscribe automation; publish sensor, state, confirm)
+
+External:
+  - HiveMQ Cloud (MQTT over TLS/WSS)
+  - Cloudinary (image storage)
+
+
+4. DATABASE SCHEMA (TABLES)
+--------------------------------------------------------------------------------
+Schema files location: greenhouse-backend/schema/
+
+4.1 users
+  - user_id           CHAR(36) PK
+  - user_name         VARCHAR(100)
+  - email             VARCHAR(255) UNIQUE
+  - phone_number      VARCHAR(20) UNIQUE NULL
+  - password_hash     TEXT
+  - role              ENUM('admin','user') DEFAULT 'user'
+  - created_at        TIMESTAMP
+
+4.2 greenhouse_devices
+  - device_id         CHAR(36) PK (UUID)
+  - user_id           CHAR(36) FK -> users
+  - device_name       VARCHAR(255)
+  - device_uid        VARCHAR(100) UNIQUE (e.g. ESP chip ID)
+  - device_type       VARCHAR(50)
+  - firmware_version  VARCHAR(50) NULL
+  - location          VARCHAR(255) NULL
+  - last_seen_at      TIMESTAMP NULL (heartbeat)
+  - created_at, updated_at TIMESTAMP
+
+4.3 registered_devices (referenced in code; may be separate migration)
+  - device_uid        VARCHAR - devices that have called register_devices (ESP)
+
+4.4 crop_profiles
+  - crop_profile_id   CHAR(36) PK
+  - crop_name         VARCHAR(255)
+  - crop_category     VARCHAR(100)
+  - min_temperature, max_temperature, min_humidity, max_humidity
+  - min_moisture, max_moisture (sensor: higher = drier)
+  - description      TEXT NULL
+  - image_url         VARCHAR(500) NULL
+  - reference_url     VARCHAR(500) NULL
+  - created_by        CHAR(36) FK -> users
+  - created_at, updated_at TIMESTAMP
+
+4.5 device_crop_profiles (link device to one active crop)
+  - id                PK
+  - device_id         FK -> greenhouse_devices
+  - crop_profile_id   FK -> crop_profiles
+  - planted_at        DATE
+  - harvest_expected_at DATE NULL
+  - is_active         BOOLEAN
+  - created_at        TIMESTAMP
+
+4.6 device_hourly_logs
+  - log_id            PK
+  - device_id         FK
+  - log_date          DATE
+  - log_hour          TINYINT (0-23)
+  - avg_temperature, avg_humidity, avg_moisture
+  - sample_count      INT
+  - created_at        TIMESTAMP
+
+4.7 device_daily_summary
+  - summary_id        PK
+  - device_id         FK
+  - summary_date      DATE
+  - log_day           TINYINT (0=Sun .. 6=Sat)
+  - min/max/avg temperature, humidity, moisture
+  - created_at        TIMESTAMP
+
+4.8 user_messages (contact form)
+  - message_id        CHAR(36) PK
+  - name              VARCHAR(255) NULL
+  - user_email        VARCHAR(255)
+  - subject           VARCHAR(255) NULL
+  - message           TEXT
+  - created_at        TIMESTAMP
+
+
+5. API ENDPOINTS (BACKEND)
+--------------------------------------------------------------------------------
+Base URL: /api  (e.g. http://localhost:5000/api)
+Auth: JWT in header "Authorization: Bearer <token>" where noted "Auth: Yes".
+
+5.1 Device registration (no auth)
+  POST /api/register_devices
+  Body: { device_id } or { device_uid }
+  Purpose: ESP registers device_uid; stored in registered_devices. Idempotent.
+
+5.2 Greenhouse devices (auth required except heartbeat)
+  GET    /api/greenhouse-devices          List current user's devices
+  POST   /api/greenhouse-devices          Add device (link device_uid to user)
+  DELETE /api/greenhouse-devices/:deviceId  Remove device
+  POST   /api/heartbeat                   No auth. Body: device_uid. Update last_seen_at.
+
+5.3 Readings
+  POST /api/write-readings   No auth. Body: device_id or device_uid, temperature, humidity, moisture.
+         ESP or client posts current sensor data; backend writes to hourly logs + daily summary.
+  GET  /api/hourly-reading?device_id=...   Auth. Last 24 hours hourly logs.
+  GET  /api/daily-readings?device_id=...   Auth. Last 7 days daily summary.
+
+5.4 Crop profiles (auth)
+  GET  /api/crop-profiles                 List crop profiles
+  GET  /api/crop-profiles/:id             Get one crop profile
+  POST /api/crop-profiles                  Create crop profile (name, category, ranges, image_url, etc.)
+
+5.5 Device–crop links (auth)
+  GET    /api/devices/:deviceId/crop-profiles   List crop links for device
+  POST   /api/devices/:deviceId/crop-profiles   Link crop to device; backend publishes MQTT automation
+  DELETE /api/devices/:deviceId/crop-profiles/:linkId   Unlink; backend may send default MQTT config
+
+5.6 Upload (auth)
+  POST /api/upload/image   Multipart form; upload image to Cloudinary. Returns { url }.
+
+5.7 Contact (no auth)
+  POST /api/user_messages
+  Body: { user_email, message [, name, subject ] }
+  Purpose: Save contact form data to user_messages.
+
+5.8 Auth
+  POST /api/auth/signup   Body: user_name, email, password [, phone_number ]. Returns { user, token }.
+  POST /api/auth/login    Body: email, password. Returns { user, token }.
+  GET  /api/auth/me       Auth. Returns current user (sanitized).
+
+
+6. ACTORS (FOR USE CASE DIAGRAM)
+--------------------------------------------------------------------------------
+  - User (Farmer/Visitor)
+      Uses browser: sign up, sign in, view home/about, send contact message,
+      manage devices, view dashboard, link crops, control fan/window/pump,
+      view live and historical sensor data.
+
+  - ESP / Greenhouse Device (IoT Device)
+      Registers itself, sends heartbeat, posts sensor readings (HTTP),
+      publishes temperature/humidity/moisture and fan/window/pump state (MQTT),
+      subscribes to automation config and motor commands (MQTT),
+      runs automation logic (fan, window, pump) based on config.
+
+  - Backend System
+      Validates JWT, serves REST API, writes to MySQL, publishes MQTT automation
+      config when crop is linked/unlinked, uploads images to Cloudinary.
+
+  - (Optional) Admin
+      Same as User but role=admin; can be used for future admin-only operations.
+
+
+7. USE CASES (FOR USE CASE DIAGRAM & DESCRIPTION)
+--------------------------------------------------------------------------------
+UC-01  Register (Sign up)
+  Actor: User
+  Description: User creates account with name, email, password (optional phone).
+  Flow: User opens /auth -> Sign up -> submits form -> backend creates user, returns JWT -> redirect to dashboard.
+
+UC-02  Sign in (Login)
+  Actor: User
+  Description: User logs in with email and password.
+  Flow: User opens /auth -> Sign in -> submits -> backend returns JWT -> redirect to dashboard.
+
+UC-03  View home / about
+  Actor: User (or Visitor)
+  Description: View landing page (hero, testimonials) and about page.
+  Flow: Open / or /about; no auth required.
+
+UC-04  Send contact message
+  Actor: User (or Visitor)
+  Description: Submit contact form (name, email, subject, message).
+  Flow: Open /contact -> fill form -> POST /api/user_messages -> show success/error message.
+
+UC-05  Register device (IoT)
+  Actor: ESP / Greenhouse Device
+  Description: Device registers its device_uid with backend so user can link it later.
+  Flow: ESP calls POST /api/register_devices with device_uid.
+
+UC-06  Send heartbeat
+  Actor: ESP / Greenhouse Device
+  Description: Device updates last_seen_at so dashboard can show online/offline.
+  Flow: ESP calls POST /api/heartbeat with device_uid.
+
+UC-07  Send sensor readings (HTTP)
+  Actor: ESP / Greenhouse Device
+  Description: Device posts current temperature, humidity, moisture.
+  Flow: POST /api/write-readings with device_uid (or device_id), temperature, humidity, moisture.
+
+UC-08  Publish sensor/state (MQTT)
+  Actor: ESP / Greenhouse Device
+  Description: Device publishes live sensor values and fan/window/pump state on MQTT for dashboard.
+  Topics: smartfarm/{device_uid}/temperature, humidity, moisture; .../state/fan, window, pump.
+
+UC-09  Link device to user
+  Actor: User
+  Description: User adds a registered device (by device_uid) to their account.
+  Flow: Dashboard -> Connect device -> enter device_uid -> POST /api/greenhouse-devices (auth).
+
+UC-10  Remove device
+  Actor: User
+  Description: User removes a device from their account.
+  Flow: Dashboard -> select device -> delete -> DELETE /api/greenhouse-devices/:deviceId (auth).
+
+UC-11  View dashboard (devices, readings, crop)
+  Actor: User
+  Description: User sees list of devices, selects one, views live readings (MQTT) and historical charts (API).
+  Flow: Open /dashboard (auth) -> fetch devices -> select device -> fetch hourly/daily readings + subscribe MQTT.
+
+UC-12  Create crop profile
+  Actor: User
+  Description: User creates a crop profile with name, category, min/max temp/humidity/moisture, optional image.
+  Flow: Dashboard -> Add crop / create profile -> POST /api/crop-profiles; optional POST /api/upload/image.
+
+UC-13  Link crop to device
+  Actor: User
+  Description: User links a crop profile to a device; backend sends automation config to ESP via MQTT.
+  Flow: POST /api/devices/:deviceId/crop-profiles -> backend publishes to smartfarm/{device_uid}/automated.
+
+UC-14  Unlink crop from device
+  Actor: User
+  Description: User removes crop link; backend may send default automation config via MQTT.
+  Flow: DELETE /api/devices/:deviceId/crop-profiles/:linkId.
+
+UC-15  Control fan / window / pump manually
+  Actor: User
+  Description: User turns fan, window, or pump on/off from dashboard.
+  Flow: Dashboard -> motor control buttons -> MQTT publish to smartfarm/{device_uid}/motor/command (e.g. fan:on).
+
+UC-16  Receive automation config (IoT)
+  Actor: ESP / Greenhouse Device
+  Description: ESP receives automation parameters when user links a crop.
+  Flow: Subscribe smartfarm/{device_uid}/automated; payload: max_temperature, max_moisture, temp_off_offset, pump_duration_sec.
+
+UC-17  Confirm automation applied (IoT)
+  Actor: ESP / Greenhouse Device
+  Description: ESP publishes confirmation so app can show "Crop added".
+  Flow: Publish to smartfarm/{device_uid}/automated/confirm (true or "received").
+
+
+8. ACTIVITY FLOWS (FOR ACTIVITY DIAGRAMS)
+--------------------------------------------------------------------------------
+8.1 User sign up and first login
+  Start -> Open /auth -> Choose Sign up -> Enter name, email, password (optional phone)
+  -> Submit -> Backend: create user, hash password, return JWT
+  -> Frontend: store token (Redux), optional store name/email in localStorage
+  -> Redirect to /dashboard -> End.
+
+8.2 User sign in
+  Start -> Open /auth -> Enter email, password -> Submit
+  -> Backend: verify credentials, return JWT -> Frontend: store token, redirect to /dashboard -> End.
+
+8.3 User sends contact message
+  Start -> Open /contact -> (Optional: prefill name/email from localStorage)
+  -> Enter name, email, subject, message -> Submit
+  -> Frontend: POST /api/user_messages with JSON body
+  -> Backend: validate, INSERT into user_messages, return 201 + saved row
+  -> Frontend: show success message; clear subject/message (or show error) -> End.
+
+8.4 ESP registers and user links device
+  (ESP) Start -> POST /api/register_devices { device_uid } -> Backend: INSERT registered_devices if new -> 200/201.
+  (User) Open /dashboard (auth) -> Click Connect device -> Enter device_uid
+  -> POST /api/greenhouse-devices { device_uid, device_name, ... } with Bearer token
+  -> Backend: check device_uid in registered_devices, INSERT greenhouse_devices, return device
+  -> Frontend: refresh device list, show new device -> End.
+
+8.5 ESP sends readings (HTTP) and backend stores
+  Start (ESP) -> POST /api/write-readings { device_uid, temperature, humidity, moisture }
+  -> Backend: resolve device_id from device_uid; update/insert device_hourly_logs for current hour;
+     update/insert device_daily_summary for today
+  -> Return 204 -> End.
+
+8.6 User views live and historical readings
+  Start -> User on /dashboard, device selected
+  -> Frontend: GET /api/hourly-reading?device_id=... (auth) -> display 24h chart
+  -> Frontend: GET /api/daily-readings?device_id=... (auth) -> display 7-day chart
+  -> Frontend: MQTT subscribe smartfarm/{device_uid}/temperature, humidity, moisture, state/fan, window, pump
+  -> On message: update UI (current readings, motor state)
+  -> End (ongoing until leave page or disconnect).
+
+8.7 User links crop to device (with automation to ESP)
+  Start -> User on dashboard, device selected -> Add crop / link crop profile
+  -> Select or create crop profile -> POST /api/devices/:deviceId/crop-profiles { crop_profile_id, planted_at, ... }
+  -> Backend: INSERT device_crop_profiles; get device_uid; build automation JSON (max_temperature, max_moisture, etc.)
+  -> Backend: MQTT publish to smartfarm/{device_uid}/automated with JSON payload
+  -> ESP: receives config, applies it, publishes to .../automated/confirm
+  -> Frontend: (optional) wait for confirm or timeout -> show "Crop added" or "Crop failed to get added"
+  -> End.
+
+8.8 User controls fan manually (MQTT)
+  Start -> User on dashboard, device selected -> Click Fan On (or Off)
+  -> Frontend: MQTT publish to smartfarm/{device_uid}/motor/command payload "fan:on" (or "fan:off")
+  -> ESP: receives, sets fan output; may publish state to .../state/fan
+  -> Frontend: (optional) subscribe .../state/fan to update button state
+  -> End.
+
+8.9 User uploads crop image
+  Start -> User creating/editing crop profile -> Choose image file
+  -> Frontend: POST /api/upload/image (multipart, auth) -> Backend: Multer + Cloudinary upload
+  -> Backend: return { url } -> Frontend: use url as image_url in crop profile payload -> End.
+
+
+9. MQTT TOPICS AND FLOWS
+--------------------------------------------------------------------------------
+Broker: HiveMQ Cloud (or similar). Connection: WSS (frontend), MQTT over TLS (backend, ESP).
+
+9.1 Backend -> ESP (automation)
+  Publish: smartfarm/{device_uid}/automated
+  Payload (JSON): max_temperature, max_moisture, temp_off_offset, pump_duration_sec
+  When: User links or unlinks crop (deviceCropProfiles route).
+
+9.2 ESP -> Backend / Frontend (confirmation)
+  Publish: smartfarm/{device_uid}/automated/confirm
+  Payload: true or "received"
+  When: ESP has applied automation config.
+
+9.3 ESP -> Frontend (live sensor and state)
+  Publish: smartfarm/{device_uid}/temperature, humidity, moisture (numeric values)
+  Publish: smartfarm/{device_uid}/state/fan, state/window, state/pump (on/off state)
+  Frontend subscribes for selected device to show live readings and motor status.
+
+9.4 Frontend -> ESP (manual motor control)
+  Publish: smartfarm/{device_uid}/motor/command
+  Payload: "fan:on", "fan:off", "window:on", "window:off", "pump:on", "pump:off"
+  When: User clicks control buttons on dashboard.
+
+Automation logic (on ESP):
+  - If current_temp > max_temperature -> fan ON, window OPEN.
+  - When current_temp <= max_temperature - temp_off_offset -> fan OFF, window CLOSED.
+  - If current_moisture > max_moisture (soil dry) -> run pump for pump_duration_sec seconds.
+
+
+10. FRONTEND PAGES AND FEATURES
+--------------------------------------------------------------------------------
+  / (Home)
+    - Hero section (title, tagline, description, image from homedata.json)
+    - Testimonials (TestimonialCard components)
+    - CTA button (e.g. to dashboard or auth)
+
+  /auth
+    - Sign in form (email, password)
+    - Sign up form (name, email, password, confirm password, optional phone)
+    - Redux: loginThunk, signupThunk; redirect to /dashboard on success
+    - Error display (form + Redux error)
+
+  /dashboard (protected; redirect to /auth if not logged in)
+    - Device list (DeviceSelectorPanel): add, delete, select device; device status (online/offline/warning from last_seen_at)
+    - ConnectDeviceModal: enter device_uid to link device
+    - CurrentReadings: live data via MQTT + historical from API; motor control (fan, window, pump) via MQTT
+    - WeeklySummary: charts (Recharts) for 24h hourly and 7-day daily
+    - CurrentCropCard: show linked crop; link/unlink crop
+    - AddCropsModal: create/link crop profile; optional image upload
+    - NoCropsInGreenhouse / EmptyState when no device or no crop
+    - DashboardToast for feedback (e.g. crop added)
+    - Polling: device list every 5s; online threshold 20s
+
+  /about
+    - About Smart Greenhouse: features, tech stack (Framer Motion animations)
+
+  /contact
+    - Contact form: name, email, subject, message (optional prefill from localStorage)
+    - POST to /api/user_messages; success/error confirmation message in UI
+
+
+11. NOTES FOR DIAGRAMS
+--------------------------------------------------------------------------------
+Use case diagram:
+  - Actors: User, ESP/Device, (Backend as system boundary).
+  - Draw system boundary around "Smart Greenhouse System" and place use cases UC-01 to UC-17 inside.
+  - Associate User with UC-01..04, UC-09..15; ESP with UC-05..08, UC-16..17; include relationships (e.g. Include/Extend) if needed.
+
+Activity diagram:
+  - Use flows in Section 8; each flow can be one activity diagram (swimlanes: User, Frontend, Backend, ESP where relevant).
+  - Decision nodes: e.g. "Device already registered?", "Auth valid?", "Crop link success?".
+
+Sequence diagram:
+  - For "Link crop to device": User -> Frontend -> Backend (POST); Backend -> DB; Backend -> MQTT Broker -> ESP; ESP -> MQTT -> Frontend (confirm).
+  - For "Send contact message": User -> Frontend -> Backend (POST) -> DB -> Response -> Frontend -> User.
+
+Component / Deployment diagram:
+  - Frontend (Browser), Backend (Node server), MySQL, MQTT Broker, ESP Device, Cloudinary.
+  - Show connections: HTTP/REST, MQTT, DB driver.
+
+Data flow diagram:
+  - Level 0: User, ESP, Frontend, Backend, DB, MQTT, Cloudinary.
+  - Level 1: Detail processes (Auth, Device management, Readings, Crop management, Contact, Upload).
+
+
+12. FILE STRUCTURE (KEY PATHS)
+--------------------------------------------------------------------------------
+greenhouse-backend/
+  server.js
+  src/app.js
+  src/config/db.js, cloudinary.js
+  src/middleware/verifyToken.js
+  src/mqtt/automation.js
+  src/routes/auth.js, deviceRegistration.js, greenhouseDevices.js, readings.js,
+        cropProfiles.js, deviceCropProfiles.js, upload.js, userMessages.js
+  schema/*.sql (users, greenhouse_devices, crop_profiles, device_crop_profiles,
+                device_hourly_logs, device_daily_summary, user_messages, etc.)
+  docs/ESP_AUTOMATION.md
+  API_EXAMPLES.md
+
+greenhouse-frontend/
+  app/page.tsx, layout.tsx, globals.css
+  app/auth/page.tsx
+  app/dashboard/page.tsx, app/dashboard/components/*.tsx
+  app/about/page.tsx, app/contact/page.tsx
+  app/components/Navbar.tsx, TestimonialCard.tsx
+  services/api.ts, authService.ts, deviceService.ts, cropService.ts, readingsService.ts, mqttService.ts
+  store/store.ts, features/authSlice.ts
+  data/homedata.json
+
+.env / .env.example (backend): PORT, DB_*, JWT_SECRET, CLOUDINARY_URL, MQTT_*
+.env.local (frontend): NEXT_PUBLIC_API_URL, NEXT_PUBLIC_MQTT_*
+
+
+================================================================================
+                              END OF REPORT
+================================================================================
